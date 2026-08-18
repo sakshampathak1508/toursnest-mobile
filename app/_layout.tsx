@@ -1,56 +1,97 @@
-import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import 'react-native-reanimated';
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Stack, useRouter, useSegments } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, View } from "react-native";
 
-import { useColorScheme } from '@/components/useColorScheme';
+import { colors } from "@/constants/theme";
+import { getTokens } from "@/lib/auth";
 
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
+const queryClient = new QueryClient();
 
-export const unstable_settings = {
-  // Ensure that reloading on `/modal` keeps a back button present.
-  initialRouteName: '(tabs)',
-};
+const PUBLIC = new Set(["login", "signup"]);
 
-// Prevent the splash screen from auto-hiding before asset loading is complete.
-SplashScreen.preventAutoHideAsync();
-
-export default function RootLayout() {
-  const [loaded, error] = useFonts({
-    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
-  });
-
-  // Expo Router uses Error Boundaries to catch errors in the navigation tree.
-  useEffect(() => {
-    if (error) throw error;
-  }, [error]);
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [authed, setAuthed] = useState(false);
+  const segments = useSegments();
+  const router = useRouter();
 
   useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
-    }
-  }, [loaded]);
+    let cancelled = false;
+    getTokens()
+      .then(({ access }) => {
+        if (!cancelled) {
+          setAuthed(!!access);
+          setReady(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthed(false);
+          setReady(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [segments.join("/")]);
 
-  if (!loaded) {
-    return null;
+  useEffect(() => {
+    if (!ready) return;
+    const root = segments[0] as string | undefined;
+    const isPublic = !!root && PUBLIC.has(root);
+    if (!authed && !isPublic) router.replace("/login");
+    if (authed && isPublic) router.replace("/(tabs)");
+  }, [ready, authed, segments, router]);
+
+  if (!ready) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: colors.cream,
+        }}
+      >
+        <ActivityIndicator color={colors.ocean} />
+      </View>
+    );
   }
-
-  return <RootLayoutNav />;
+  return <>{children}</>;
 }
 
-function RootLayoutNav() {
-  const colorScheme = useColorScheme();
-
+export default function RootLayout() {
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-      </Stack>
-    </ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <StatusBar style="dark" />
+      <AuthGate>
+        <Stack
+          screenOptions={{
+            headerStyle: { backgroundColor: colors.cream },
+            headerTintColor: colors.oceanNavy,
+            headerTitleStyle: { fontWeight: "700" },
+            contentStyle: { backgroundColor: colors.cream },
+          }}
+        >
+          <Stack.Screen name="login" options={{ headerShown: false }} />
+          <Stack.Screen name="signup" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen
+            name="trip/[id]"
+            options={{ title: "Trip", headerBackTitle: "Back" }}
+          />
+          <Stack.Screen
+            name="create-trip"
+            options={{ title: "New trip", presentation: "modal" }}
+          />
+          <Stack.Screen
+            name="join"
+            options={{ title: "Join trip", presentation: "modal" }}
+          />
+        </Stack>
+      </AuthGate>
+    </QueryClientProvider>
   );
 }
